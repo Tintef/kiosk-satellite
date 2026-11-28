@@ -9929,6 +9929,20 @@ const voiceTimersReceive = SettingDef<bool>(
   dependsOn: 'timers.enabled',
 );
 
+const voiceTimersPeerKeys = SettingDef<String>(
+  key: 'voice.timers_peer_keys',
+  type: SettingType.password,
+  defaultValue: '{}',
+  title: 'Shared timer peer keys',
+  description:
+      'Enter a JSON object mapping each kiosk ID to its 64-character pairing key.',
+  category: 'Timers',
+  section: 'Shared timers',
+  dependsOn: 'timers.enabled',
+  perDevice: true,
+  secret: true,
+);
+
 const voiceWakeSound = SettingDef<bool>(
   key: 'voice.wake_sound',
   type: SettingType.boolean,
@@ -16212,6 +16226,7 @@ const List<SettingDef<Object>> allSettings = [
   timersMenu,
   voiceTimersShare,
   voiceTimersShareWith,
+  voiceTimersPeerKeys,
   voiceTimersReceive,
   voiceChimeTimer,
   voiceChimeTimerVolume,
