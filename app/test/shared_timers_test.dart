@@ -41,6 +41,10 @@ class _Kiosk {
   Future<void> start(http.Client client) async {
     settings = SettingsManager(bus, commands, log);
     await settings.init();
+    await settings.set(
+      defs.voiceTimersPeerKeys,
+      jsonEncode({for (final peer in network) peer.id: '42' * 32}),
+    );
     timers = VoiceTimerManager(
       bus,
       commands,

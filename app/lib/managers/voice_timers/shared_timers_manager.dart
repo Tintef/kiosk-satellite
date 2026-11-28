@@ -10,6 +10,7 @@ import '../../core/manager.dart';
 import '../analytics/usage_counters.dart';
 import '../settings/definitions.dart' as defs;
 import '../settings/settings_manager.dart';
+import 'shared_timer_proof.dart';
 import 'voice_timer_manager.dart';
 
 /// A kiosk picked under Share with.
@@ -71,7 +72,7 @@ class _Origin {
 /// Home Assistant keeps every timer on the kiosk it was started on, and it
 /// stays the only owner. That kiosk sends the others a full picture of its
 /// timers each time one changes: `POST /api/timers/shared` on their remote
-/// admin port, before the password, the way the intercom knocks. The
+/// admin port, authenticated by each pair's shared timer key. The
 /// receiving kiosk shows them beside its own and rings them. A pause, a
 /// cancel or a dismissal there goes back to the owner
 /// (`POST /api/timers/shared/action`), which runs it through Home
@@ -455,13 +456,11 @@ class SharedTimersManager extends Manager {
     final t0 = _now;
     http.Response? res;
     try {
-      res = await (_client ??= _clientFactory())
-          .post(
-            Uri.parse('$url/api/timers/shared'),
-            headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode({...picture, 'now': t0, 'offset': ?sentOffset}),
-          )
-          .timeout(_requestTimeout);
+      res = await _postToPeer(id, url, 'api/timers/shared', {
+        ...picture,
+        'now': t0,
+        'offset': ?sentOffset,
+      });
     } catch (e) {
       log.debug(name, 'send to $id: $e');
     }
@@ -714,18 +713,12 @@ class SharedTimersManager extends Manager {
     http.Response? res;
     if (url != null) {
       try {
-        res = await (_client ??= _clientFactory())
-            .post(
-              Uri.parse('$url/api/timers/shared/action'),
-              headers: const {'Content-Type': 'application/json'},
-              body: jsonEncode({
-                'from': '${_self['id'] ?? ''}',
-                'id': action.id,
-                'action': action.action,
-                if (action.seconds > 0) 'seconds': action.seconds,
-              }),
-            )
-            .timeout(_requestTimeout);
+        res = await _postToPeer(id, url, 'api/timers/shared/action', {
+          'from': '${_self['id'] ?? ''}',
+          'id': action.id,
+          'action': action.action,
+          if (action.seconds > 0) 'seconds': action.seconds,
+        });
       } catch (e) {
         log.debug(name, 'action to $id: $e');
       }
@@ -734,6 +727,34 @@ class SharedTimersManager extends Manager {
       log.warn(name, 'timer ${action.action} did not reach its kiosk');
       _timers.error.value++;
     }
+  }
+
+  Future<http.Response?> _postToPeer(
+    String id,
+    String url,
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    final key = SharedTimerProof.keyFor(
+      _settings.get(defs.voiceTimersPeerKeys),
+      id,
+    );
+    if (key == null) return null;
+    return (_client ??= _clientFactory())
+        .post(
+          Uri.parse('$url/$path'),
+          headers: {
+            'Content-Type': 'application/json',
+            SharedTimerProof.header: SharedTimerProof.issue(
+              key: key,
+              path: path,
+              receiver: id,
+              body: body,
+            ),
+          },
+          body: jsonEncode(body),
+        )
+        .timeout(_requestTimeout);
   }
 
   /// A kiosk this one shares with asks to change one of its timers.

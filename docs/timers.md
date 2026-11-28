@@ -82,7 +82,7 @@ Requirements:
 - **Show shared timers**, on by default, must be on for the kiosks picked. Shared timers are refused on a kiosk with it off.
 - The sharing kiosk runs Voice Satellite in the app. The kiosks picked do not need Voice Satellite.
 
-> **Note:** Shared timers need no password or key. Any device on the network can send a timer to a kiosk while **Show shared timers** is on. Turn it off for a kiosk on a network you do not trust.
+Pair each pair of kiosks before sharing timers. Generate a different 32-byte random key for each pair (for example, with `openssl rand -hex 32`). In **Settings > Timers > Shared timer peer keys**, enter a JSON object mapping the other kiosk's fleet ID to that key. Enter the same key on the other kiosk under the first kiosk's ID. The read-only fleet identity endpoint returns the device ID. Replace a pair's key on both kiosks to revoke the old credential. Kiosks need their clock set automatically to verify short-lived requests. Enable HTTPS to protect timer contents in transit.
 
 The timer list is sent again every 30 seconds while timers run, which covers an update that got lost. Timers from a kiosk that sends nothing for 100 seconds are dropped.
 

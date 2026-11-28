@@ -21,6 +21,7 @@ import '../../core/manager.dart';
 import '../intercom/intercom_routes.dart';
 import '../settings/definitions.dart' as defs;
 import '../settings/settings_manager.dart';
+import '../voice_timers/shared_timer_proof.dart';
 import 'auth.dart';
 import 'observations.dart';
 
@@ -42,6 +43,7 @@ class RemoteManager extends Manager {
 
   final SettingsManager _settings;
   late final AuthStore _auth;
+  final _timerProof = SharedTimerProof();
 
   @override
   String get name => 'remote';
@@ -683,14 +685,34 @@ class RemoteManager extends Manager {
 
     if (path.startsWith('api/companion/')) return _companionRoute(request);
 
-    // Shared timers between kiosks, before the password like the intercom's
-    // knock: a kiosk has no session on the kiosks it shares with. The
-    // receiving kiosk's Show shared timers switch is the gate.
+    // Timer peers have their own pairing keys, separate from admin access.
     if ((path == 'api/timers/shared' || path == 'api/timers/shared/action') &&
         request.method == 'POST') {
+      final proof = request.headers[SharedTimerProof.header];
+      if (proof == null || proof.length > 8192) {
+        return _json(401, {'error': 'timer peer authentication required'});
+      }
       final received = DateTime.now().millisecondsSinceEpoch;
-      final body = await _body(request);
+      final body = await _body(request, maxBytes: 128 * 1024);
       if (body == null) return _json(400, {'error': 'invalid JSON'});
+      final from = body['from'];
+      final sender = from is Map ? from['id'] : from;
+      final key = sender is String
+          ? SharedTimerProof.keyFor(
+              _settings.get(defs.voiceTimersPeerKeys),
+              sender,
+            )
+          : null;
+      if (key == null ||
+          !_timerProof.accept(
+            proof: proof,
+            key: key,
+            path: path,
+            receiver: _settings.get(defs.fleetId),
+            body: body,
+          )) {
+        return _json(401, {'error': 'invalid timer peer credentials'});
+      }
       final r = await commands.execute(
         path.endsWith('/action') ? 'sharedTimersAction' : 'sharedTimersReceive',
         {...body, 'address': _clientIp(request), 'received': received},
@@ -1763,9 +1785,24 @@ class RemoteManager extends Manager {
     return header.substring(7);
   }
 
-  static Future<Map<String, Object?>?> _body(Request request) async {
+  static Future<Map<String, Object?>?> _body(
+    Request request, {
+    int? maxBytes,
+  }) async {
     try {
-      final text = await request.readAsString();
+      var bytes = 0;
+      final text = maxBytes == null
+          ? await request.readAsString()
+          : await utf8.decoder
+                .bind(
+                  request.read().map((chunk) {
+                    bytes += chunk.length;
+                    if (bytes > maxBytes)
+                      throw const FormatException('body too large');
+                    return chunk;
+                  }),
+                )
+                .join();
       final decoded = jsonDecode(text);
       return decoded is Map ? decoded.cast<String, Object?>() : null;
     } catch (_) {
