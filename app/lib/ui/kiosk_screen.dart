@@ -711,7 +711,8 @@ class _KioskScreenState extends State<KioskScreen>
     // Reloaded from the start URL, not the current page: whoever the new
     // token belongs to should land on the dashboard, not on a view the old
     // user was browsing, or the login form a failed token left behind.
-    if (e.key == defs.haToken.key && c.settings.get(defs.haAutoLogin)) {
+    if (e.key == defs.haUrl.key ||
+        (e.key == defs.haToken.key && c.settings.get(defs.haAutoLogin))) {
       setState(() {
         _webViewEpoch++;
         _rebuildFromStart = true;
@@ -1380,18 +1381,28 @@ class _KioskScreenState extends State<KioskScreen>
     // wrote for an earlier token is replaced. Frozen at WebView creation;
     // the toggle and a token change rebuild the WebView (_onSettingChanged).
     if (c.settings.get(defs.haAutoLogin) &&
-        c.settings.get(defs.haToken).trim().isNotEmpty)
+        c.settings.get(defs.haToken).trim().isNotEmpty &&
+        c.browser.homeAssistantCredentialOrigins.isNotEmpty)
       UserScript(
-        source: buildHaAutoLoginScript(
-          token: c.settings.get(defs.haToken),
-          replace: _autoLoginReplace,
-        )!,
+        allowedOriginRules: c.browser.homeAssistantCredentialOrigins,
+        source: forCredentialOrigins(
+          c.browser.homeAssistantCredentialOrigins,
+          buildHaAutoLoginScript(
+            token: c.settings.get(defs.haToken),
+            replace: _autoLoginReplace,
+          )!,
+        ),
         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
       ),
     // Off, the seeded session goes too, so the page asks for a login.
-    if (!c.settings.get(defs.haAutoLogin))
+    if (!c.settings.get(defs.haAutoLogin) &&
+        c.browser.homeAssistantCredentialOrigins.isNotEmpty)
       UserScript(
-        source: haAutoLoginClearScript,
+        allowedOriginRules: c.browser.homeAssistantCredentialOrigins,
+        source: forCredentialOrigins(
+          c.browser.homeAssistantCredentialOrigins,
+          haAutoLoginClearScript,
+        ),
         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
       ),
     // The wizard's satellite choice, handed to Voice Satellite before its
@@ -3342,8 +3353,11 @@ class _OverlayWebViewState extends State<_OverlayWebView> {
             injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
           ),
         if (token.isNotEmpty)
-          UserScript(
-            source:
+          if (credentialWebOrigin(widget.url) case final origin?)
+            UserScript(
+              allowedOriginRules: {origin},
+              source: forCredentialOrigins(
+                {origin},
                 'try {'
                 'var t = ${jsonEncode(token)};'
                 'var cur = localStorage.getItem("ma_access_token");'
@@ -3352,8 +3366,9 @@ class _OverlayWebViewState extends State<_OverlayWebView> {
                 'localStorage.setItem("ks_ma_seed", t);'
                 '}'
                 '} catch (e) {}',
-            injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-          ),
+              ),
+              injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+            ),
       ]);
     }
     final target = Uri.tryParse(widget.url);
@@ -3361,10 +3376,11 @@ class _OverlayWebViewState extends State<_OverlayWebView> {
         !widget.container.browser.isHomeAssistantOrigin(target)) {
       return null;
     }
-    final session = buildHaSessionScript(
-      tokens: widget.container.browser.haSession,
-      url: widget.url,
-    );
+    final browser = widget.container.browser;
+    final session =
+        browser.homeAssistantCredentialOrigins.contains(target.origin)
+        ? buildHaSessionScript(tokens: browser.haSession, url: widget.url)
+        : null;
     // A Home Assistant page opened here hides its header and sidebar the way
     // the dashboard does, per the same settings (discussion #225). Held to
     // this page's own origin, so a link onward to somewhere else is left
@@ -3383,6 +3399,7 @@ class _OverlayWebViewState extends State<_OverlayWebView> {
     return UnmodifiableListView([
       if (session != null)
         UserScript(
+          allowedOriginRules: {target.origin},
           source: session,
           injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
         ),

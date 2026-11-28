@@ -9,6 +9,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import 'color_scheme_script.dart';
 import 'content_insets_script.dart';
+import 'ha_session_script.dart';
 import 'no_cache_script.dart';
 import 'page_fullscreen_script.dart';
 import 'url_filter.dart';
@@ -254,23 +255,47 @@ class BrowserManager extends Manager with WidgetsBindingObserver {
         base.port == url.port;
   }
 
+  Set<String> get homeAssistantCredentialOrigins {
+    final base = _settings.get(defs.haUrl).trim();
+    final origin = credentialWebOrigin(base);
+    if (origin == null) return const {};
+    final mapped = urlMapper?.call(base);
+    return {origin, if (mapped != null) ?credentialWebOrigin(mapped)};
+  }
+
   /// The Home Assistant session the dashboard is signed in with, as the
   /// frontend keeps it (localStorage `hassTokens`), or null before the
   /// dashboard has loaded one. Re-read on every dashboard load, so a
   /// refreshed or re-authenticated session is the one that gets shared.
   ///
   /// External WebViews seed themselves from this (see ha_session_script.dart).
-  String? get haSession => _haSession;
+  String? get haSession =>
+      _haSessionServer == credentialWebOrigin(_settings.get(defs.haUrl))
+      ? _haSession
+      : null;
   String? _haSession;
+  String? _haSessionServer;
 
-  Future<void> _captureHaSession() async {
+  Future<void> _captureHaSession(String origin) async {
     final controller = _controller;
-    if (controller == null) return;
+    final server = credentialWebOrigin(_settings.get(defs.haUrl));
+    if (controller == null ||
+        !homeAssistantCredentialOrigins.contains(origin)) {
+      return;
+    }
     try {
       final value = await controller.evaluateJavascript(
-        source: "localStorage.getItem('hassTokens')",
+        source:
+            'location.origin === ${jsonEncode(origin)} '
+            '? localStorage.getItem("hassTokens") : null',
       );
-      if (value is String && value.trim().isNotEmpty) _haSession = value;
+      if (identical(controller, _controller) &&
+          server == credentialWebOrigin(_settings.get(defs.haUrl)) &&
+          value is String &&
+          value.trim().isNotEmpty) {
+        _haSession = value;
+        _haSessionServer = server;
+      }
     } catch (_) {
       // A page that denies storage access (or none loaded yet): nothing to
       // share, and the previous session stays as it was.
@@ -1659,10 +1684,8 @@ class BrowserManager extends Manager with WidgetsBindingObserver {
     unawaited(prepareLoad(url));
     bus.publish(PageChanged(url: url));
     unawaited(_applyPendingLocalStorage());
-    final loaded = Uri.tryParse(url);
-    if (loaded != null && isHomeAssistantOrigin(loaded)) {
-      unawaited(_captureHaSession());
-    }
+    final loaded = credentialWebOrigin(url);
+    if (loaded != null) unawaited(_captureHaSession(loaded));
     // A page that loaded while the freeze was already up starts unmasked (the
     // script's default), and would see the thaw's visible edge without ever
     // having been told it went hidden. Re-assert, as the flag-gated scripts do.

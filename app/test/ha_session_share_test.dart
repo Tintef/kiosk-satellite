@@ -74,13 +74,43 @@ void main() {
     });
   });
 
+  test(
+    'only the configured server and its active mapping may receive credentials',
+    () async {
+      await build();
+      expect(browser.homeAssistantCredentialOrigins, {
+        'http://192.168.1.10:8123',
+      });
+      browser.urlMapper = (_) => 'http://127.0.0.1:2325';
+      expect(browser.homeAssistantCredentialOrigins, {
+        'http://192.168.1.10:8123',
+        'http://127.0.0.1:2325',
+      });
+    },
+  );
+
+  test(
+    'a credential script checks the live origin before touching storage',
+    () {
+      final script = forCredentialOrigins({'https://ha.example'}, 'seed();');
+      expect(
+        script,
+        contains('if (location.origin === "https://ha.example") { seed(); }'),
+      );
+      expect(forCredentialOrigins({}, 'seed();'), isEmpty);
+    },
+  );
+
   group('buildHaSessionScript', () {
     test('carries the session over with hassUrl on the target origin', () {
       final script = buildHaSessionScript(
         tokens: session,
         url: 'http://192.168.1.10:8123/lovelace/clock',
       );
-      expect(script, isNotNull);
+      expect(
+        script,
+        contains('location.origin === "http://192.168.1.10:8123"'),
+      );
       // The seeded value is a JSON string inside the script; recover it.
       final start = script!.indexOf('"hassTokens", ') + '"hassTokens", '.length;
       final end = script.indexOf(');', start);
