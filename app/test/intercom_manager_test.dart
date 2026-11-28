@@ -103,6 +103,7 @@ void main() {
   Future<void> build({
     Map<String, Object> prefs = const {},
     bool stubFleet = true,
+    bool useProductionSocket = false,
   }) async {
     SharedPreferences.setMockInitialValues({
       'ks.intercom.enabled': true,
@@ -177,6 +178,9 @@ void main() {
     final hub = MicHub.instance;
     hub.opener = () => mic.stream;
     intercom = IntercomManager(bus, commands, log, settings);
+    if (!useProductionSocket) {
+      intercom.socketFactory = (uri) => IOWebSocketChannel.connect(uri);
+    }
     intercom.clientFactory = () => MockClient((req) async {
       sent.add(req);
       final k = '${req.method} ${req.url.path}';
@@ -456,7 +460,7 @@ void main() {
   );
 
   test('secure audio redirects cannot open a plaintext socket', () async {
-    await build();
+    await build(useProductionSocket: true);
     final plain = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     var plaintextRequests = 0;
     plain.listen((request) {
@@ -485,8 +489,15 @@ void main() {
       await secure.close(force: true);
       await plain.close(force: true);
     });
-    final channel = intercom.socketFactory(
+    mockTls();
+    final cert = await settings.tls.load();
+    await settings.set(
+      defs.remotePeerFingerprints,
+      jsonEncode({'paired': cert.fingerprint}),
+    );
+    final channel = intercom.connectPeerSocket(
       Uri.parse('wss://127.0.0.1:${secure.port}/audio'),
+      'paired',
     );
     channel.stream.listen((_) {}, onError: (Object _) {});
     await expectLater(channel.ready, throwsA(isA<Exception>()));
@@ -497,7 +508,7 @@ void main() {
   test(
     'secure audio connects and exchanges frames with a self-signed kiosk',
     () async {
-      await build();
+      await build(useProductionSocket: true);
       final context = SecurityContext()
         ..useCertificateChain('test/fixtures/tls/cert.pem')
         ..usePrivateKey('test/fixtures/tls/key.pem');
@@ -515,8 +526,15 @@ void main() {
         });
       });
       addTearDown(() => server.close(force: true));
-      final channel = intercom.socketFactory(
+      mockTls();
+      final cert = await settings.tls.load();
+      await settings.set(
+        defs.remotePeerFingerprints,
+        jsonEncode({'paired': cert.fingerprint}),
+      );
+      final channel = intercom.connectPeerSocket(
         Uri.parse('wss://127.0.0.1:${server.port}/audio'),
+        'paired',
       );
       channel.stream.listen((_) {}, onError: (Object _) {});
       await channel.ready.timeout(const Duration(seconds: 3));

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kiosk_satellite/core/tls_identity.dart';
 import 'package:kiosk_satellite/core/command_registry.dart';
 import 'package:kiosk_satellite/core/event_bus.dart';
 import 'package:kiosk_satellite/core/logging.dart';
@@ -32,6 +33,7 @@ void main() {
     SharedPreferences.setMockInitialValues({
       'ks.browser.start_url': 'http://ha.local:8123/lovelace/0',
       'ks.remote.enabled': true,
+      'ks.remote.tls': true,
       'ks.remote.password': 'secret',
       'ks.remote.port': port,
     });
@@ -111,6 +113,18 @@ void main() {
     );
     settings = SettingsManager(bus, commands, log);
     await settings.init();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          TlsIdentity.channel,
+          (_) async => {
+            'certificate': File(
+              'test/fixtures/tls/cert.pem',
+            ).readAsStringSync(),
+            'privateKey': File('test/fixtures/tls/key.pem').readAsStringSync(),
+            'notAfter': DateTime.utc(2036, 1, 1).millisecondsSinceEpoch,
+            'imported': false,
+          },
+        );
     remote = RemoteManager(bus, commands, log, settings);
     await remote.init();
     // The server starts off the settings listener.
@@ -131,11 +145,11 @@ void main() {
     List<int>? raw,
     String? token,
   }) async {
-    final client = HttpClient();
+    final client = HttpClient()..badCertificateCallback = (_, _, _) => true;
     try {
       final req = await client.openUrl(
         method,
-        Uri.parse('http://127.0.0.1:$port$path'),
+        Uri.parse('https://127.0.0.1:$port$path'),
       );
       if (token != null) req.headers.set('authorization', 'Bearer $token');
       if (body != null) {
@@ -350,16 +364,20 @@ void main() {
   );
 
   test(
-    "a fleet token reads this kiosk's configuration, never the fleet export",
+    "a fleet token reads follower settings without secrets or browser storage",
     () async {
       await settings.set(
         defs.fleetLeaderInfo,
         jsonEncode({'id': 'lead', 'name': 'Living Room'}),
       );
       final token = await fleetToken('lead');
-      final (s1, b1) = await call('GET', '/api/config/export', token: token);
+      await settings.set(defs.haToken, 'local-only-test-token');
+      final (s1, b1) = await call('GET', '/api/fleet/config', token: token);
       expect(s1, 200);
       expect(b1['kind'], 'kiosk-satellite-config');
+      expect(b1['settings'], isNot(contains('ha.token')));
+      expect(b1, isNot(contains('localStorage')));
+      expect((await call('GET', '/api/config/export', token: token)).$1, 403);
       expect((await call('GET', '/api/fleet/export', token: token)).$1, 403);
       expect(
         (await call(

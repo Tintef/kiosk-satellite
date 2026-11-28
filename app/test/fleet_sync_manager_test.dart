@@ -2083,8 +2083,7 @@ void main() {
           ]),
         },
       );
-      answers['GET /api/config/export'] = (req) =>
-          req.url.host == '192.168.1.71'
+      answers['GET /api/fleet/config'] = (req) => req.url.host == '192.168.1.71'
           ? {
               'kind': 'kiosk-satellite-config',
               'version': 1,
@@ -2104,7 +2103,7 @@ void main() {
       expect((devices[1]['config'] as Map)['deviceName'], 'Bedroom');
       expect(devices[2]['config'], isNull);
       expect(devices[2]['error'], contains('Update this kiosk'));
-      final asked = sent.where((q) => q.url.path == '/api/config/export');
+      final asked = sent.where((q) => q.url.path == '/api/fleet/config');
       expect(asked.map((q) => q.headers['Authorization']).toSet(), {
         'Bearer t',
         'Bearer k',
@@ -2116,7 +2115,7 @@ void main() {
       final r = await commands.execute('fleetExport', const {});
       final devices = ((r.data as Map)['devices'] as List).cast<Map>();
       expect(devices.single['self'], isTrue);
-      expect(sent.where((q) => q.url.path == '/api/config/export'), isEmpty);
+      expect(sent.where((q) => q.url.path == '/api/fleet/config'), isEmpty);
     });
 
     test(
@@ -2492,7 +2491,12 @@ void main() {
       for (final d in defs.allSettings)
         if (d.perDevice) d.key.startsWith('fleet.') ? 'fleet.*' : d.key,
     };
-    expect(listed, flagged);
+    expect(
+      listed,
+      flagged,
+      reason:
+          'Missing: ${flagged.difference(listed)}. Extra: ${listed.difference(flagged)}',
+    );
   });
 
   test('the status words wear the agreed tones', () {

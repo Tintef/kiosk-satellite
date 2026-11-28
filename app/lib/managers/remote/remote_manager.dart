@@ -656,6 +656,7 @@ class RemoteManager extends Manager {
           : _json(503, {'error': r.error});
     }
     if (path == 'api/fleet/invite' && request.method == 'POST') {
+      if (!_runningTls) return _json(426, {'error': 'fleet requires HTTPS'});
       final ip = _clientIp(request);
       final last = _inviteAt[ip];
       final now = DateTime.now();
@@ -673,6 +674,7 @@ class RemoteManager extends Manager {
       return _json(r.ok ? 200 : 400, r.toJson());
     }
     if (path.startsWith('api/fleet/invite/') && request.method == 'GET') {
+      if (!_runningTls) return _json(426, {'error': 'fleet requires HTTPS'});
       final r = await commands.execute('fleetInvitePoll', {
         'invite': path.substring('api/fleet/invite/'.length),
       });
@@ -717,6 +719,7 @@ class RemoteManager extends Manager {
     // revokes every token that leader holds without a revocation list.
     final fleetClaim = _auth.claimsOf(token)?['fleet'];
     if (fleetClaim != null) {
+      if (!_runningTls) return _json(426, {'error': 'fleet requires HTTPS'});
       if (fleetClaim != _followedLeaderId) {
         return _json(403, {'error': "not this kiosk's leader"});
       }
@@ -738,6 +741,14 @@ class RemoteManager extends Manager {
         return _import(request);
       // The full backup: settings with secrets plus the page's
       // localStorage — strictly bearer-gated like everything else here.
+      case ('GET', 'api/fleet/config'):
+        return _json(200, {
+          'kind': 'kiosk-satellite-config',
+          'version': 1,
+          'deviceName': _settings.get(defs.deviceName),
+          'exportedAt': DateTime.now().toIso8601String(),
+          'settings': _settings.export(),
+        });
       case ('GET', 'api/config/export'):
         final exported = await commands.execute('exportConfig', const {});
         return exported.ok
@@ -1115,8 +1126,7 @@ class RemoteManager extends Manager {
     'api/fleet/roster',
     'api/fleet/wake-models',
     'api/fleet/plugins',
-    // The leader's fleet backup reads each follower's full configuration.
-    'api/config/export',
+    'api/fleet/config',
     'api/commands/getUpdateStatus',
     'api/commands/checkUpdateNow',
     'api/commands/installUpdate',
