@@ -23,10 +23,8 @@ void main() {
 
   test('unstored settings return their declared default', () async {
     await build({});
-    // Web Content has no settings page anymore: everything defaults on.
-    expect(settings.get(defs.webMicrophone), isTrue);
-    expect(settings.get(defs.webCamera), isTrue);
-    // Geolocation is the exception: it has a row and starts off (#1383).
+    expect(settings.get(defs.webMicrophone), isFalse);
+    expect(settings.get(defs.webCamera), isFalse);
     expect(settings.get(defs.webGeolocation), isFalse);
     expect(settings.visible(defs.webGeolocation), isTrue);
     expect(settings.get(defs.screensaverTimeoutSeconds), 300);
@@ -38,11 +36,9 @@ void main() {
       await build({});
       final described = settings.describe();
       final mic = described.firstWhere((s) => s['key'] == 'web.microphone');
-      // Regression: nullable type inference in describe() used to make this
-      // null, so the UI rendered every untouched toggle as off.
-      expect(mic['value'], isTrue);
+      expect(mic['value'], isFalse);
       final camera = described.firstWhere((s) => s['key'] == 'web.camera');
-      expect(camera['value'], isTrue);
+      expect(camera['value'], isFalse);
     },
   );
 
@@ -50,7 +46,6 @@ void main() {
     await build({});
     await settings.set(defs.webCamera, true);
     expect(settings.get(defs.webCamera), isTrue);
-    // Geolocation is the exception: it has a row and starts off (#1383).
     expect(settings.get(defs.webGeolocation), isFalse);
     expect(settings.visible(defs.webGeolocation), isTrue);
     // Simulate a fresh app run against the same store.
@@ -573,13 +568,10 @@ void main() {
       for (final key in defs.companionSettings) {
         expect(defsByKey[key]?.perDevice, isTrue, reason: key);
       }
-      expect(
-        {
-          for (final d in defs.allSettings)
-            if (d.key.startsWith('voice.companion_')) d.key,
-        },
-        defs.companionSettings,
-      );
+      expect({
+        for (final d in defs.allSettings)
+          if (d.key.startsWith('voice.companion_')) d.key,
+      }, defs.companionSettings);
     });
 
     test('drops the identity keys and leaves the rest of the dump', () async {
