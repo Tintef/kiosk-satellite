@@ -91,6 +91,20 @@ void main() {
   }
 
   test(
+    'changing the password closes idle admin sockets and revokes tokens',
+    () async {
+      final client = await connect();
+      await subscribe(client, ['settings']);
+      final closed = client.messages.drain<void>();
+      await settings.set(defs.remotePassword, 'new secret');
+      await closed.timeout(const Duration(seconds: 3));
+      await expectLater(connect(), throwsA(isA<WebSocketException>()));
+      await settings.set(defs.remotePassword, 'secret');
+      await expectLater(connect(), throwsA(isA<WebSocketException>()));
+    },
+  );
+
+  test(
     'on-device settings push masked deltas and reconnect sends current settings',
     () async {
       final client = await connect();

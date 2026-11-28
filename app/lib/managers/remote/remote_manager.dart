@@ -164,7 +164,13 @@ class RemoteManager extends Manager {
         List<int>.generate(32, (_) => random.nextInt(256)),
       );
     });
-    _auth = AuthStore(secret);
+    _auth = AuthStore(
+      secret,
+      adminBinding: () => jsonEncode([
+        _settings.internal(SettingsManager.remoteAdminGeneration),
+        _settings.get(defs.remotePassword),
+      ]),
+    );
     // Minted for a fleet leader when this kiosk accepts its invitation:
     // the same signed token as a login, carrying the leader's id, which
     // the gate below reads to keep it off everything but the fleet
@@ -354,6 +360,11 @@ class RemoteManager extends Manager {
             !_settings.get(defs.remoteEnabled)) {
           log.warn(name, 'remote management switched off');
         }
+        if (e.key == defs.remotePassword.key && e.value != e.previous) {
+          for (final client in _wsClients.toList()) {
+            _closeAdminSocket(client, 'Password changed');
+          }
+        }
         if (e.key == defs.remoteEnabled.key ||
             e.key == defs.remotePort.key ||
             e.key == defs.remotePassword.key ||
@@ -497,6 +508,10 @@ class RemoteManager extends Manager {
       // the settings-driven restart behind it.
       unawaited(client.sink.close());
     }
+    for (final timer in _wsExpiry.values) {
+      timer.cancel();
+    }
+    _wsExpiry.clear();
     _wsClients.clear();
     _wsTopics.clear();
     _subscribedClients.clear();
@@ -1303,6 +1318,21 @@ class RemoteManager extends Manager {
     );
   }
 
+  final _wsExpiry = <WebSocketChannel, Timer>{};
+
+  void _removeAdminSocket(WebSocketChannel channel) {
+    _wsExpiry.remove(channel)?.cancel();
+    if (!_wsClients.remove(channel)) return;
+    _wsTopics.remove(channel);
+    _subscribedClients.remove(channel);
+    _syncObservers();
+  }
+
+  void _closeAdminSocket(WebSocketChannel channel, String reason) {
+    _removeAdminSocket(channel);
+    unawaited(channel.sink.close(4401, reason));
+  }
+
   FutureOr<Response> _ws(Request request) {
     final token = request.url.queryParameters['token'];
     final claims = _auth.claimsOf(token);
@@ -1313,7 +1343,18 @@ class RemoteManager extends Manager {
       WebSocketChannel channel,
       String? protocol,
     ) {
+      if (!_auth.validate(token)) {
+        unawaited(channel.sink.close(4401, 'Session expired'));
+        return;
+      }
       _wsClients.add(channel);
+      _wsExpiry[channel] = Timer(
+        Duration(
+          milliseconds:
+              (claims['exp'] as int) - DateTime.now().millisecondsSinceEpoch,
+        ),
+        () => _closeAdminSocket(channel, 'Session expired'),
+      );
       // Preserve the original feed for API clients until they subscribe.
       _wsTopics[channel] = {
         'state',
@@ -1327,20 +1368,13 @@ class RemoteManager extends Manager {
         'wakeword-state',
       };
       _sendState(channel);
-      void remove() {
-        _wsClients.remove(channel);
-        _wsTopics.remove(channel);
-        _subscribedClients.remove(channel);
-        _syncObservers();
-      }
-
       channel.stream.listen(
         (raw) async {
           Object? id;
           var mutating = false;
           try {
             if (!_auth.validate(token)) {
-              await channel.sink.close(1008, 'Session expired');
+              _closeAdminSocket(channel, 'Session expired');
               return;
             }
             final msg = jsonDecode(raw as String) as Map<String, dynamic>;
@@ -1420,8 +1454,8 @@ class RemoteManager extends Manager {
             if (mutating) _activeMutations--;
           }
         },
-        onDone: remove,
-        onError: (_) => remove(),
+        onDone: () => _removeAdminSocket(channel),
+        onError: (_) => _removeAdminSocket(channel),
       );
     })(request);
   }

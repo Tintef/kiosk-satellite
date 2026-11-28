@@ -114,7 +114,7 @@ export function connectWs() {
     state.ws = null;
     settle();
     setConn('off');
-    if (event.code === 1008) { logout(); return; }
+    if (event.code === 1008 || event.code === 4401) { logout(); return; }
     if (opened && state.token) showReconnecting();
     // Upgrade failures hide their HTTP status from browser JavaScript.
     // A single authenticated read distinguishes expiry from an outage.

@@ -9,9 +9,11 @@ import 'package:crypto/crypto.dart';
 /// This is what keeps the remote UI logged in across the kiosk restarting —
 /// an in-memory store signed the user out on every relaunch.
 class AuthStore {
-  AuthStore(this._secret);
+  AuthStore(this._secret, {String Function()? adminBinding})
+    : _adminBinding = adminBinding;
 
   final String _secret;
+  final String Function()? _adminBinding;
 
   static const _tokenTtl = Duration(days: 7);
 
@@ -39,38 +41,43 @@ class AuthStore {
     final payload = base64Url.encode(
       utf8.encode(jsonEncode({...claims, 'exp': exp})),
     );
-    return '$payload.${_sign(payload)}';
+    final signature = _sign(payload, fleet: claims.containsKey('fleet'));
+    return '$payload.$signature';
   }
 
   /// The payload of a token that [validate] accepts or null for any other.
   Map<String, Object?>? claimsOf(String? token) {
-    if (!validate(token)) return null;
-    final payload = jsonDecode(
-      utf8.decode(base64Url.decode(token!.split('.').first)),
-    );
-    return payload is Map ? payload.cast<String, Object?>() : null;
-  }
-
-  bool validate(String? token) {
-    if (token == null) return false;
+    if (token == null || token.length > 8192) return null;
     final parts = token.split('.');
-    if (parts.length != 2) return false;
-    if (!_constantTimeEquals(parts[1], _sign(parts[0]))) return false;
+    if (parts.length != 2) return null;
     try {
       final payload =
-          jsonDecode(utf8.decode(base64Url.decode(parts[0]))) as Map;
-      final exp = payload['exp'] as int;
-      return DateTime.now().millisecondsSinceEpoch < exp;
-    } catch (_) {
-      return false;
+          jsonDecode(utf8.decode(base64Url.decode(parts[0])))
+              as Map<String, dynamic>;
+      final signature = _sign(parts[0], fleet: payload.containsKey('fleet'));
+      if (!_constantTimeEquals(parts[1], signature)) return null;
+      final exp = payload['exp'];
+      return exp is int && DateTime.now().millisecondsSinceEpoch < exp
+          ? payload
+          : null;
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
     }
   }
 
-  String _sign(String data) {
+  bool validate(String? token) => claimsOf(token) != null;
+
+  String _sign(String data, {required bool fleet}) {
+    final binding = fleet ? null : _adminBinding?.call();
+    final message = binding == null
+        ? data
+        : jsonEncode(['admin', binding, data]);
     final digest = Hmac(
       sha256,
       utf8.encode(_secret),
-    ).convert(utf8.encode(data));
+    ).convert(utf8.encode(message));
     return base64Url.encode(digest.bytes);
   }
 
