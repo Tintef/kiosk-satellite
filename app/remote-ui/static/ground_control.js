@@ -43,6 +43,7 @@ async function paint(tab) {
   const states = {
     connected: ['Connected', 'var(--primary)', names.length ? names.join(', ') : voiceText('Nobody is enrolled yet.')],
     connecting: ['Connecting', 'var(--muted)', status.baseUrl || ''],
+    'https-required': ['HTTPS required', 'var(--warn)', voiceText('Enter a trusted HTTPS address for Ground Control.')],
     unreachable: ['Not reachable', 'var(--warn)', status.baseUrl || ''],
     refused: ['Sign-in refused', 'var(--warn)', voiceText("Home Assistant refused this kiosk's token.")],
     pending: ['Waiting for approval', 'var(--warn)', voiceText('Approve this kiosk on the Kiosks page of the Ground Control app.')],

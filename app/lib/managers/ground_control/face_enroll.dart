@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'ground_control_socket.dart';
+
 /// Where Face Recognition's guided capture stands.
 enum FaceEnrollPhase { starting, capturing, saved, failed }
 
@@ -152,7 +154,7 @@ class FaceEnrollSocket {
 
   Future<void> _connect(Uri uri, Map<String, Object?> start) async {
     try {
-      final socket = WebSocketChannel.connect(uri);
+      final socket = connectGroundControlSocket(uri);
       await socket.ready.timeout(const Duration(seconds: 5));
       if (_closed) {
         await socket.sink.close();

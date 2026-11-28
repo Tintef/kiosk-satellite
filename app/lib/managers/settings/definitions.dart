@@ -8615,10 +8615,9 @@ const groundControlAddress = SettingDef<String>(
   defaultValue: '',
   title: 'Address',
   description:
-      'Leave empty to find Ground Control on the network. Enter one for '
-      'Ground Control on another network.',
+      'Enter a Ground Control HTTPS address with a certificate trusted by this device.',
   category: 'Ground Control',
-  placeholder: '192.168.1.10:10900',
+  placeholder: 'https://ground-control.example.net',
   dependsOn: 'ground_control.enabled',
 );
 

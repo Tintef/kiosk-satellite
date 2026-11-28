@@ -11,9 +11,11 @@ import 'package:kiosk_satellite/core/events.dart';
 import 'package:kiosk_satellite/core/logging.dart';
 import 'package:kiosk_satellite/managers/ground_control/client_key.dart';
 import 'package:kiosk_satellite/managers/ground_control/ground_control_manager.dart';
+import 'package:kiosk_satellite/managers/ground_control/ground_control_socket.dart';
 import 'package:kiosk_satellite/managers/settings/definitions.dart' as defs;
 import 'package:kiosk_satellite/managers/settings/settings_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 /// The control connection proves it is Kiosk Satellite: it signs Ground
 /// Control's challenge, waits for approval and hands the ticket to the
@@ -21,6 +23,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// does (ground_control/clients.py).
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => HttpOverrides.global = null);
 
   final seed = List<int>.generate(32, (i) => i);
   late HttpServer server;
@@ -59,6 +62,7 @@ void main() {
     ClientKey? key,
     String deviceName = '',
     String fleetId = '',
+    String? address,
   }) async {
     final bus = EventBus();
     final log = Logger();
@@ -72,7 +76,7 @@ void main() {
     await settings.set(defs.fleetId, fleetId);
     await settings.set(
       defs.groundControlAddress,
-      'http://127.0.0.1:${server.port}',
+      address ?? 'https://127.0.0.1:${server.port}',
     );
     final published = <GroundControlServiceChanged>[];
     bus.on<GroundControlServiceChanged>().listen(published.add);
@@ -82,6 +86,10 @@ void main() {
       log,
       settings,
       clientKey: () async => key,
+      connect: (uri) {
+        expect(uri.scheme, 'wss');
+        return WebSocketChannel.connect(uri.replace(scheme: 'ws'));
+      },
     );
     addTearDown(gc.dispose);
     await gc.init();
@@ -94,6 +102,49 @@ void main() {
     }
     expect(done(), isTrue);
   }
+
+  test(
+    'the production transport rejects plaintext and untrusted certificates',
+    () async {
+      expect(
+        () => connectGroundControlSocket(Uri.parse('ws://127.0.0.1')),
+        throwsArgumentError,
+      );
+      final context = SecurityContext()
+        ..useCertificateChain('test/fixtures/tls/cert.pem')
+        ..usePrivateKey('test/fixtures/tls/key.pem');
+      final untrusted = await HttpServer.bindSecure(
+        InternetAddress.loopbackIPv4,
+        0,
+        context,
+      );
+      var requests = 0;
+      untrusted.listen((request) {
+        requests++;
+        request.response.close();
+      });
+      addTearDown(() => untrusted.close(force: true));
+
+      final channel = connectGroundControlSocket(
+        Uri.parse('wss://127.0.0.1:${untrusted.port}/api/kiosk'),
+      );
+      channel.stream.listen((_) {}, onError: (Object _) {});
+      await expectLater(
+        channel.ready,
+        throwsA(isA<WebSocketChannelException>()),
+      );
+      expect(requests, 0);
+    },
+  );
+
+  test('requires a configured HTTPS endpoint before dialing', () async {
+    for (final address in ['', 'http://127.0.0.1:${server.port}']) {
+      final (gc, _) = await start(address: address);
+      expect(gc.status, 'https-required');
+      expect(gc.baseUrl, isNull);
+      expect(received, isEmpty);
+    }
+  });
 
   test(
     'signs the challenge and waits for approval before the ticket',
@@ -141,7 +192,7 @@ void main() {
         'gpu': 'cuda',
       });
       expect(published.last.ticket, 't1');
-      expect(published.last.baseUrl, 'http://127.0.0.1:${server.port}');
+      expect(published.last.baseUrl, 'https://127.0.0.1:${server.port}');
 
       // A Ground Control that doesn't say leaves nothing from the last one.
       toKiosk.add(jsonEncode({'type': 'people', 'people': <Object>[]}));
