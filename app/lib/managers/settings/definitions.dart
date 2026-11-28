@@ -13033,6 +13033,19 @@ const remotePassword = SettingDef<String>(
   perDevice: true,
 );
 
+const remotePeerFingerprints = SettingDef<String>(
+  key: 'remote.peer_fingerprints',
+  type: SettingType.string,
+  defaultValue: '{}',
+  title: 'Trusted kiosk certificates',
+  description:
+      'Enter a JSON object mapping each paired kiosk ID to its verified SHA-256 certificate fingerprint.',
+  category: 'Device',
+  section: 'Remote Administration',
+  subpage: 'Remote Administration',
+  perDevice: true,
+);
+
 const remoteFleetDiscovery = SettingDef<bool>(
   key: 'remote.fleet_discovery',
   type: SettingType.boolean,
@@ -16416,6 +16429,7 @@ const List<SettingDef<Object>> allSettings = [
   remoteTls,
   remotePassword,
   remoteFleetDiscovery,
+  remotePeerFingerprints,
   remoteAdminUrl,
   updateSource,
   updateSourceUrl,

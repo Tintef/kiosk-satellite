@@ -145,14 +145,14 @@ Certain settings remain unique to each kiosk regardless of the profile configura
 | Identity | `device.name`, `device.hostname`, `esphome.node_name`, `esphome.mac_override`, `esphome.real_mac`, `btproxy.key`, `sendspin.client_id`, `sendspin.local_player_name`, `airplay.name`, `ha.satellite_entity` |
 | Shizuku | `shizuku.install_updates` |
 | Interface language | `ui.language` |
-| Remote admin & fleet | `remote.enabled`, `remote.port`, `remote.tls`, `remote.password`, `remote.fleet_discovery`, `remote.admin_url`, `fleet.*` |
+| Remote admin & fleet | `remote.enabled`, `remote.port`, `remote.tls`, `remote.password`, `remote.fleet_discovery`, `remote.admin_url`, `remote.peer_fingerprints`, `fleet.*` |
 | Intercom encryption, hang up button, call buttons and camera on auto answer | `intercom.tls`, `intercom.hangup_key`, `intercom.hangup_key_ringing`, `intercom.call_buttons`, `intercom.auto_answer_camera` |
 | Alarms | `alarms.list`, `alarms.runtime` |
 | Shared timers | `voice.timers_share_with` |
 | Calendar | `calendar.hidden` |
 | Hold mode and Lockdown Mode | `ha.hold_mode`, `lockdown.enabled` |
 | Flashlight | `camera.flashlight` |
-| Hardware picks | `camera.device`, `camera.scan_screen_light`, `camera.rtsp.tls`, `camera.rtsp.resolution`, `camera.rtsp.analysis`, `motion.camera`, `audio.mic_device`, `audio.speaker_device`, `audio.mic_channel`, `audio.mic_capture_mode`, `audio.software_echo_cancellation`, `audio.echo_cancellation_method`, `audio.mic_noise_suppression`, `audio.mic_gain_db`, `audio.mic_capture_format`, `audio.equalizer_enabled`, `audio.equalizer_bass`, `audio.equalizer_low_mid`, `audio.equalizer_mid`, `audio.equalizer_high_mid`, `audio.equalizer_treble`, `audio.equalizer_preamp`, `render.disable_impeller`, `render.legacy_webview`, `render.hybrid_plugin_overlays`, `ui.scale`, `screen.ambient_display` |
+| Hardware picks | `camera.device`, `camera.rotation`, `camera.scan_screen_light`, `camera.rtsp.tls`, `camera.rtsp.resolution`, `camera.rtsp.analysis`, `motion.camera`, `audio.mic_device`, `audio.speaker_device`, `audio.mic_channel`, `audio.mic_capture_mode`, `audio.software_echo_cancellation`, `audio.echo_cancellation_method`, `audio.mic_noise_suppression`, `audio.mic_gain_db`, `audio.mic_capture_format`, `audio.equalizer_enabled`, `audio.equalizer_bass`, `audio.equalizer_low_mid`, `audio.equalizer_mid`, `audio.equalizer_high_mid`, `audio.equalizer_treble`, `audio.equalizer_preamp`, `render.disable_impeller`, `render.legacy_webview`, `render.hybrid_plugin_overlays`, `ui.scale`, `screen.ambient_display` |
 | Followed player | `sendspin.player`, `sendspin.player_source`, `sendspin.player_name`, `sendspin.handoff`, `sendspin.speaker_pill_players`, `sendspin.kept_for` |
 | Weather preview | `screensaver.weather_preview`, `screensaver.weather_preview_condition`, `screensaver.weather_preview_period` |
 | Celestial view and last GPS position | `screensaver.celestial_view`, `screensaver.celestial_last_gps` |
@@ -198,13 +198,13 @@ Files referenced by settings (like notification chimes, alarm tones, gallery pho
 | `/api/fleet/apply` | POST | fleet | `{revision, version, settings, plugins}`. Held in queue if versions differ. |
 | `/api/fleet/leave` | POST | fleet | Notifies the kiosk that the leader removed it from the fleet. |
 | `/api/fleet/roster` | POST | fleet | `{devices: [{id, name, version, address, port}]}`: Replaces the saved member directory independently of settings sync. Contains no fleet tokens. |
-| `/api/fleet/export` | GET | admin | Backs up the whole fleet in one file: `{kind, version, exportedAt, devices: [{id, name, self, config}]}`. Each `config` is that kiosk's `/api/config/export`, secrets included. A follower that does not answer carries `error` in place of `config`. Restore a kiosk by posting its `config` to that kiosk's `/api/config/import`. |
+| `/api/fleet/export` | GET | admin | Backs up the whole fleet in one file: `{kind, version, exportedAt, devices: [{id, name, self, config}]}`. The leader includes its own full configuration. Followers contribute settings without credentials or browser storage. Export each follower from its own admin page for a full backup. A follower that does not answer carries `error` in place of `config`. Restore a kiosk by posting its `config` to that kiosk's `/api/config/import`. |
 
 The status response includes `rosterRevision` on releases that support the directory. The leader sends a roster only when that revision differs from its current member list.
 
 For manual invitations, call `fleetLookup` with `{address, port}` to verify the target. It returns the kiosk identity and normalized endpoint without saving a member. Pass its `id`, `address` and `port` to `fleetInvite` with the chosen `profile`. The leader verifies the identity again before sending the invitation. Omitting `address` keeps the discovered or saved address path.
 
-A fleet token also grants access to `getUpdateStatus`, `checkUpdateNow`, `installUpdate` and `installUploadedApk` under `/api/commands/`, to `POST /api/update/upload` and to `GET /api/config/export` for the fleet export, but nothing else. Both pages utilize commands like: `fleetStatus`, `fleetCandidates`, `fleetInvite`, `fleetSetProfile`, `fleetDeleteProfile`, `fleetAssignProfile`, `fleetSyncable`, `fleetRemove`, `fleetSyncNow`, `fleetUpdate`, `fleetInstallUploaded`, `fleetExport`, `fleetAccept`, `fleetDecline` and `fleetLeave`. A fleet token cannot run `fleetAccept` or `fleetDecline`, only an admin session can. The WebSocket broadcast includes a `fleetsync` event upon any change.
+A fleet token also grants access to `getUpdateStatus`, `checkUpdateNow`, `installUpdate` and `installUploadedApk` under `/api/commands/`, to `POST /api/update/upload` and to `GET /api/fleet/config` for the follower settings export, but nothing else. Both pages utilize commands like: `fleetStatus`, `fleetCandidates`, `fleetInvite`, `fleetSetProfile`, `fleetDeleteProfile`, `fleetAssignProfile`, `fleetSyncable`, `fleetRemove`, `fleetSyncNow`, `fleetUpdate`, `fleetInstallUploaded`, `fleetExport`, `fleetAccept`, `fleetDecline` and `fleetLeave`. A fleet token cannot run `fleetAccept` or `fleetDecline`, only an admin session can. The WebSocket broadcast includes a `fleetsync` event upon any change.
 
 ## Encrypted kiosk connections
 

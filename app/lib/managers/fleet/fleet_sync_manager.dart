@@ -333,7 +333,19 @@ class FleetSyncManager extends Manager {
   String get name => 'fleetsync';
 
   /// Swapped for a fake in tests.
-  http.Client Function() clientFactory = kioskPeerClient;
+  http.Client Function()? _clientFactory;
+  set clientFactory(http.Client Function() factory) => _clientFactory = factory;
+
+  http.Client _peerClient(Uri uri, String? peerId) {
+    if (_clientFactory case final factory?) return factory();
+    if (peerId == null) return kioskPeerClient();
+    final pin = kioskPeerFingerprint(
+      _settings.get(defs.remotePeerFingerprints),
+      peerId,
+    );
+    if (pin == null) throw StateError('No verified certificate for $peerId');
+    return pinnedKioskPeerClient(uri, pin);
+  }
 
   /// How long one call to another kiosk may take. A kiosk on the list is on
   /// the same network, so anything past this is a kiosk that is not there.
@@ -810,7 +822,9 @@ class FleetSyncManager extends Manager {
     await _saveFollowers();
     for (final f in gone) {
       if (f.token != null) {
-        unawaited(_post('${f.url}/api/fleet/leave', {}, token: f.token));
+        unawaited(
+          _post('${f.url}/api/fleet/leave', {}, peerId: f.id, token: f.token),
+        );
       }
     }
     if (gone.isNotEmpty) {
@@ -924,7 +938,10 @@ class FleetSyncManager extends Manager {
   }
 
   Future<bool> _pollInvite(Follower f) async {
-    final res = await _get('${f.url}/api/fleet/invite/${f.invite}');
+    final res = await _get(
+      '${f.url}/api/fleet/invite/${f.invite}',
+      peerId: f.id,
+    );
     final body = _jsonOf(res);
     if (res?.statusCode != 200 || body == null) {
       f.online = false;
@@ -968,7 +985,11 @@ class FleetSyncManager extends Manager {
   Future<void> _pollStatus(Follower f) async {
     f.online = false;
     f.rosterRevision = null;
-    final res = await _get('${f.url}/api/fleet/status', token: f.token);
+    final res = await _get(
+      '${f.url}/api/fleet/status',
+      peerId: f.id,
+      token: f.token,
+    );
     if (res == null) {
       f.error = 'Unreachable';
       return;
@@ -1040,9 +1061,12 @@ class FleetSyncManager extends Manager {
           f.rosterRevision == revision) {
         continue;
       }
-      final response = await _post('${f.url}/api/fleet/roster', {
-        'devices': devices,
-      }, token: f.token);
+      final response = await _post(
+        '${f.url}/api/fleet/roster',
+        {'devices': devices},
+        peerId: f.id,
+        token: f.token,
+      );
       final body = _jsonOf(response);
       if (response?.statusCode == 200 && body?['ok'] == true) {
         f.rosterRevision = revision;
@@ -1099,12 +1123,17 @@ class FleetSyncManager extends Manager {
     final revision = fingerprintFor(f);
     final wanted = profilePlugins(profile);
     await _sendPackages(f, wanted, force: force);
-    final res = await _post('${f.url}/api/fleet/apply', {
-      'revision': revision,
-      'version': _selfVersion,
-      'settings': settings,
-      'plugins': wanted,
-    }, token: f.token);
+    final res = await _post(
+      '${f.url}/api/fleet/apply',
+      {
+        'revision': revision,
+        'version': _selfVersion,
+        'settings': settings,
+        'plugins': wanted,
+      },
+      peerId: f.id,
+      token: f.token,
+    );
     final body = _jsonOf(res);
     if (res == null || body == null) {
       f.error = 'Unreachable';
@@ -1178,6 +1207,7 @@ class FleetSyncManager extends Manager {
       final sent = await _upload(
         '${f.url}/api/fleet/plugins?sha256=$hash',
         File(path),
+        peerId: f.id,
         token: f.token,
         method: 'PUT',
         contentType: 'application/zip',
@@ -1339,7 +1369,11 @@ class FleetSyncManager extends Manager {
     if (!profileFor(f).categories.contains('Voice Satellite')) return false;
     final revision = fingerprintOf(mine);
     if (f.wakeModelsRevision == revision) return false;
-    final res = await _get('${f.url}/api/fleet/wake-models', token: f.token);
+    final res = await _get(
+      '${f.url}/api/fleet/wake-models',
+      peerId: f.id,
+      token: f.token,
+    );
     final body = _jsonOf(res);
     final data = body?['data'];
     // A follower without the route runs an older build: its version check
@@ -1362,6 +1396,7 @@ class FleetSyncManager extends Manager {
       final sent = await _upload(
         '${f.url}/api/fleet/wake-models?path=${Uri.encodeQueryComponent(e.key)}',
         File(local),
+        peerId: f.id,
         token: f.token,
         method: 'PUT',
         contentType: 'application/octet-stream',
@@ -1376,6 +1411,7 @@ class FleetSyncManager extends Manager {
       if (mine.containsKey(path)) continue;
       await _delete(
         '${f.url}/api/fleet/wake-models?path=${Uri.encodeQueryComponent(path)}',
+        peerId: f.id,
         token: f.token,
       );
     }
@@ -1387,9 +1423,14 @@ class FleetSyncManager extends Manager {
     return false;
   }
 
-  Future<void> _delete(String url, {String? token}) async {
-    final client = clientFactory();
+  Future<void> _delete(
+    String url, {
+    required String peerId,
+    String? token,
+  }) async {
+    http.Client? client;
     try {
+      client = _peerClient(Uri.parse(url), peerId);
       await client
           .delete(
             Uri.parse(url),
@@ -1399,7 +1440,7 @@ class FleetSyncManager extends Manager {
     } catch (e) {
       log.debug(name, 'DELETE $url: $e');
     } finally {
-      client.close();
+      client?.close();
     }
   }
 
@@ -1417,7 +1458,12 @@ class FleetSyncManager extends Manager {
     if (_autoUpdated[f.id] == offered) return;
     _autoUpdated[f.id] = offered;
     log.info(name, 'updating ${f.name} to $offered');
-    await _post('${f.url}/api/commands/installUpdate', {}, token: f.token);
+    await _post(
+      '${f.url}/api/commands/installUpdate',
+      {},
+      peerId: f.id,
+      token: f.token,
+    );
   }
 
   // ── The profile ─────────────────────────────────────────────────────
@@ -2093,7 +2139,7 @@ class FleetSyncManager extends Manager {
         'port': _settings.get(defs.remotePort).toInt(),
         if (_settings.get(defs.remoteTls)) 'tls': true,
       },
-    });
+    }, peerId: id);
     final body = _jsonOf(res);
     if (res == null) return 'That kiosk did not answer';
     if (res.statusCode != 200 || body?['ok'] != true) {
@@ -2253,7 +2299,9 @@ class FleetSyncManager extends Manager {
     _followers.remove(f);
     await _saveFollowers();
     if (f.token != null) {
-      unawaited(_post('${f.url}/api/fleet/leave', {}, token: f.token));
+      unawaited(
+        _post('${f.url}/api/fleet/leave', {}, peerId: f.id, token: f.token),
+      );
     }
     log.info(name, 'removed ${f.name} from the fleet');
     _scheduleTick();
@@ -2279,7 +2327,12 @@ class FleetSyncManager extends Manager {
       }
       // Ask afresh: the follower's own check runs twice a day.
       final check = _jsonOf(
-        await _post('${f.url}/api/commands/checkUpdateNow', {}, token: f.token),
+        await _post(
+          '${f.url}/api/commands/checkUpdateNow',
+          {},
+          peerId: f.id,
+          token: f.token,
+        ),
       );
       final data = check?['data'];
       final offered = data is Map ? '${data['availableVersion'] ?? ''}' : '';
@@ -2292,7 +2345,12 @@ class FleetSyncManager extends Manager {
         continue;
       }
       final res = _jsonOf(
-        await _post('${f.url}/api/commands/installUpdate', {}, token: f.token),
+        await _post(
+          '${f.url}/api/commands/installUpdate',
+          {},
+          peerId: f.id,
+          token: f.token,
+        ),
       );
       if (res?['ok'] == true) {
         started.add(f.name);
@@ -2319,27 +2377,28 @@ class FleetSyncManager extends Manager {
     return {'started': started, 'skipped': skipped, 'self': self};
   }
 
-  /// The full configuration of this kiosk and every follower, for a backup
-  /// of the whole fleet in one call. Each follower answers its own
-  /// `exportConfig` over the fleet token, secrets included, like the
-  /// admin's own export. A follower that cannot be reached is listed with
-  /// the reason instead, so one tablet that is off never fails the rest.
+  /// Back up this kiosk and the followers' settings. Credential-bearing
+  /// backups are downloaded separately from each follower's admin page.
   Future<Map<String, Object?>> exportFleet() async {
     await _readSelf();
     final own = await commands.execute('exportConfig', const {});
     final ownConfig = (own.data as Map?)?.cast<String, Object?>();
     Future<Map<String, Object?>> follower(Follower f) async {
       final entry = <String, Object?>{'id': f.id, 'name': f.name};
-      final res = await _get('${f.url}/api/config/export', token: f.token);
+      final res = await _get(
+        '${f.url}/api/fleet/config',
+        peerId: f.id,
+        token: f.token,
+      );
       final body = _jsonOf(res);
       if (res == null) {
         entry['error'] = 'Unreachable';
       } else if (res.statusCode == 200 &&
           body?['kind'] == 'kiosk-satellite-config') {
         entry['config'] = body;
-      } else if (body?['error'] == 'fleet token') {
-        // Older kiosks keep their configuration away from a fleet token.
-        entry['error'] = 'Update this kiosk to export it from the fleet';
+      } else if (res.statusCode == 404 || body?['error'] == 'fleet token') {
+        entry['error'] =
+            'Update this kiosk to export its settings from the fleet';
       } else if (res.statusCode == 401 || res.statusCode == 403) {
         entry['error'] = 'No longer follows this kiosk';
       } else {
@@ -2440,6 +2499,7 @@ class FleetSyncManager extends Manager {
           await _upload(
             '${f.url}/api/update/upload',
             file,
+            peerId: f.id,
             token: f.token,
             onProgress: (fraction) {
               f.sending = fraction;
@@ -2474,6 +2534,7 @@ class FleetSyncManager extends Manager {
           await _post(
             '${f.url}/api/commands/installUploadedApk',
             {},
+            peerId: f.id,
             token: f.token,
           ),
         );
@@ -2542,6 +2603,7 @@ class FleetSyncManager extends Manager {
           port: port,
           path: '/api/fleet/identity',
         ).toString(),
+        peerId: leaderId,
       ),
     );
     if (identity == null || '${identity['id']}' != leaderId) {
@@ -3160,9 +3222,14 @@ class FleetSyncManager extends Manager {
     ).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
 
-  Future<http.Response?> _get(String url, {String? token}) async {
-    final client = clientFactory();
+  Future<http.Response?> _get(
+    String url, {
+    String? peerId,
+    String? token,
+  }) async {
+    http.Client? client;
     try {
+      client = _peerClient(Uri.parse(url), peerId);
       return await client
           .get(
             Uri.parse(url),
@@ -3173,17 +3240,19 @@ class FleetSyncManager extends Manager {
       log.debug(name, 'GET $url: $e');
       return null;
     } finally {
-      client.close();
+      client?.close();
     }
   }
 
   Future<http.Response?> _post(
     String url,
     Map<String, Object?> body, {
+    String? peerId,
     String? token,
   }) async {
-    final client = clientFactory();
+    http.Client? client;
     try {
+      client = _peerClient(Uri.parse(url), peerId);
       return await client
           .post(
             Uri.parse(url),
@@ -3198,7 +3267,7 @@ class FleetSyncManager extends Manager {
       log.debug(name, 'POST $url: $e');
       return null;
     } finally {
-      client.close();
+      client?.close();
     }
   }
 
@@ -3208,13 +3277,15 @@ class FleetSyncManager extends Manager {
   Future<http.Response?> _upload(
     String url,
     File file, {
+    required String peerId,
     String? token,
     void Function(double fraction)? onProgress,
     String method = 'POST',
     String contentType = 'application/vnd.android.package-archive',
   }) async {
-    final client = clientFactory();
+    http.Client? client;
     try {
+      client = _peerClient(Uri.parse(url), peerId);
       final length = await file.length();
       final request = http.StreamedRequest(method, Uri.parse(url))
         ..contentLength = length
@@ -3241,7 +3312,7 @@ class FleetSyncManager extends Manager {
       log.debug(name, 'POST $url: $e');
       return null;
     } finally {
-      client.close();
+      client?.close();
     }
   }
 

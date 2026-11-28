@@ -44,7 +44,7 @@ The operating system assigns the listener a free TCP port. Other kiosks learn th
 
 Remote Administration and **Find other kiosks** remain prerequisites for discovery. Older kiosks without a separate intercom listener continue to use their admin port. An encrypted kiosk refuses intercom calls and audio on a plaintext admin connection. Changing intercom encryption or its certificate closes active encrypted calls so they can reconnect using the new endpoint.
 
-Fleet and intercom clients accept kiosk self-signed certificates automatically. There is no kiosk trust list or certificate pairing. TLS encrypts the traffic without verifying the peer certificate. Fleet tokens and the shared intercom key still control access. Home Assistant connections and external downloads keep their existing certificate checks.
+Fleet and outgoing intercom connections require trusted peer certificates. Enable **Use HTTPS** for each kiosk. On each device, open **Device > TLS** and verify the other kiosk's certificate fingerprint with the owner or directly on its screen. Enter each peer under **Device > Remote Administration > Trusted kiosk certificates** as a JSON object mapping its fleet ID to that SHA-256 fingerprint. The read-only fleet identity endpoint returns the kiosk ID. Fleet invitations require a pin on both devices. The intercom uses the same pin for its call listener. Update the saved pin after independently verifying a renewed or replaced certificate.
 
 ## Certificate management
 

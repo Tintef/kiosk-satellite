@@ -376,8 +376,28 @@ class IntercomManager extends Manager {
   /// test hands in its own.
   HaSocket Function(String base, String token)? haSocketFactory;
   http.Client _peerClient() => _clientFactory?.call() ?? kioskPeerClient();
-  late WebSocketChannel Function(Uri uri) socketFactory = (uri) {
-    final client = kioskPeerHttpClient(requireTls: uri.scheme == 'wss');
+  WebSocketChannel Function(Uri uri)? _socketFactory;
+  set socketFactory(WebSocketChannel Function(Uri uri) factory) =>
+      _socketFactory = factory;
+
+  String _peerFingerprint(String id) {
+    final pin = kioskPeerFingerprint(
+      _settings.get(defs.remotePeerFingerprints),
+      id,
+    );
+    if (pin == null) throw StateError('No verified certificate for $id');
+    return pin;
+  }
+
+  WebSocketChannel connectPeerSocket(Uri uri, String id) {
+    if (_socketFactory case final factory?) return factory(uri);
+    if (uri.scheme != 'wss') {
+      throw StateError('Paired intercom calls require TLS');
+    }
+    final client = pinnedKioskHttpClient(
+      uri.replace(scheme: 'https'),
+      _peerFingerprint(id),
+    );
     final channel = IOWebSocketChannel.connect(
       uri,
       customClient: client,
@@ -388,7 +408,8 @@ class IntercomManager extends Manager {
       onError: (Object _) => client.close(force: true),
     );
     return channel;
-  };
+  }
+
   IntercomAudio audio = IntercomAudio();
   MicHub micHub = MicHub.instance;
   Future<bool> Function() micPermission = () =>
@@ -1682,6 +1703,7 @@ class IntercomManager extends Manager {
               },
           ],
       },
+      peerId: k.id,
       token: _tokens.issueToken(
         ttl: const Duration(seconds: 60),
         claims: {'intercom': id, 'from': _selfId, 'n': _nonce()},
@@ -2196,6 +2218,7 @@ class IntercomManager extends Manager {
     final res = await _post(
       '${k.callUrl}/api/intercom/call',
       {'call': c.id, 'kind': 'broadcast', 'from': _selfInfo()},
+      peerId: k.id,
       token: _tokens.issueToken(
         ttl: const Duration(seconds: 60),
         claims: {'intercom': c.id, 'from': _selfId, 'n': _nonce()},
@@ -2243,7 +2266,7 @@ class IntercomManager extends Manager {
       queryParameters: {'token': token},
     );
     try {
-      final channel = socketFactory(uri);
+      final channel = connectPeerSocket(uri, k.id);
       await channel.ready.timeout(requestTimeout);
       if (_call?.id != callId || !_active || encrypted != _encrypted) {
         await channel.sink.close();
@@ -2332,7 +2355,7 @@ class IntercomManager extends Manager {
       },
     );
     try {
-      final channel = socketFactory(uri);
+      final channel = connectPeerSocket(uri, k.id);
       await channel.ready.timeout(requestTimeout);
       if (_call != c || !_videoLive(c)) {
         await channel.sink.close();
@@ -2871,6 +2894,7 @@ class IntercomManager extends Manager {
     final res = await _post(
       url,
       {'action': action, ...extra},
+      peerId: '${c.peer['id']}',
       token: _tokens.issueToken(
         ttl: const Duration(seconds: 60),
         claims: {'intercom': c.id, 'from': _selfId, 'n': _nonce()},
@@ -3451,15 +3475,20 @@ class IntercomManager extends Manager {
     String url,
     Map<String, Object?> body, {
     required String token,
+    String? peerId,
     bool external = false,
   }) async {
     // Discovery can use HTTP, but credentials and call data must not downgrade.
     if (!external && _encrypted && Uri.parse(url).scheme != 'https') {
       return http.Response(jsonEncode({'status': 'tls'}), 409);
     }
-    final client = external ? clientFactory() : _peerClient();
+    http.Client? client;
     try {
-      final request = http.Request('POST', Uri.parse(url))
+      final uri = Uri.parse(url);
+      client = external || _clientFactory != null
+          ? clientFactory()
+          : pinnedKioskPeerClient(uri, _peerFingerprint(peerId ?? ''));
+      final request = http.Request('POST', uri)
         ..followRedirects = external
         ..headers.addAll({
           'Content-Type': 'application/json',
@@ -3471,10 +3500,13 @@ class IntercomManager extends Manager {
           .then(http.Response.fromStream)
           .timeout(requestTimeout);
     } catch (e) {
-      log.debug(name, 'POST $url: $e');
+      log.debug(
+        name,
+        'Intercom request to ${Uri.tryParse(url)?.host} failed: $e',
+      );
       return null;
     } finally {
-      client.close();
+      client?.close();
     }
   }
 
