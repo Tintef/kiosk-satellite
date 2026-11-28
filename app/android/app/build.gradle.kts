@@ -269,8 +269,8 @@ dependencies {
     // lightweight (non-JCA) API provides X25519 + ChaCha20Poly1305 on every
     // supported level; R8 strips all but the referenced primitives from the
     // release build.
-    implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
-    implementation("org.bouncycastle:bcpkix-jdk18on:1.78.1")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.87")
 
     // The btproxy protocol layer is deliberately Android-free so it runs
     // under plain JVM unit tests, where a real aioesphomeapi client can
