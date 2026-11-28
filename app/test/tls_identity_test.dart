@@ -115,6 +115,31 @@ void main() {
   }
 
   test(
+    'remote setup uses the administrator password set on the kiosk',
+    () async {
+      await settings.set(startUrl, '');
+      final port = await startRemote();
+      final http = client();
+      Future<int> saveLanguage([String? token]) async {
+        final request = await http.postUrl(
+          Uri.parse('https://127.0.0.1:$port/api/setup/language'),
+        );
+        if (token != null) {
+          request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+        }
+        request.write(jsonEncode({'language': 'es'}));
+        final response = await request.close();
+        await response.drain<void>();
+        return response.statusCode;
+      }
+
+      expect(await saveLanguage(), HttpStatus.forbidden);
+      expect(await saveLanguage(await login(port)), HttpStatus.ok);
+      expect(settings.get(uiLanguage), 'es');
+    },
+  );
+
+  test(
     'concurrent loads share one identity and renewal preserves the private key',
     () async {
       final loaded = await Future.wait(

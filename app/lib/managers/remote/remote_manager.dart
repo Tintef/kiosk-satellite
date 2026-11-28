@@ -398,8 +398,7 @@ class RemoteManager extends Manager {
 
   Timer? _statsTimer;
 
-  /// Unconfigured device: the remote onboarding wizard must be reachable,
-  /// password or not — its own first step is to set one.
+  /// Whether the authenticated remote UI should continue onboarding.
   bool get _setupMode => _settings.get(defs.startUrl).isEmpty;
 
   Future<void> _sync() {
@@ -414,7 +413,8 @@ class RemoteManager extends Manager {
     final enabled = _settings.get(defs.remoteEnabled);
     final hasPassword = _settings.get(defs.remotePassword).isNotEmpty;
     final port = _settings.get(defs.remotePort).toInt();
-    final wantRunning = _setupMode || (enabled && hasPassword);
+    final tlsNeeded = _setupMode && !_settings.get(defs.remoteTls);
+    final wantRunning = enabled && hasPassword && !tlsNeeded;
     if (wantRunning && _server == null) {
       await _start();
     } else if (!wantRunning && _server != null) {
@@ -435,7 +435,9 @@ class RemoteManager extends Manager {
     stoppedReason.value = _server != null || !enabled
         ? null
         : !hasPassword
-        ? 'Set an admin password below to start the server.'
+        ? 'Set an admin password on the kiosk to start the server.'
+        : tlsNeeded
+        ? 'Enable HTTPS on the kiosk to finish setup remotely.'
         : _startError ?? 'The server is not running.';
     final reason = stoppedReason.value;
     if (reason != null) log.warn(name, 'not serving: $reason');
@@ -477,7 +479,7 @@ class RemoteManager extends Manager {
     // Unauthenticated slow uploads must not delay a listener change.
     final mutating =
         (request.method == 'POST' || request.method == 'PATCH') &&
-        (_setupMode || _auth.validate(token));
+        _auth.validate(token);
     if (mutating) _activeMutations++;
     try {
       await shelf_io.handleRequest(
@@ -536,10 +538,7 @@ class RemoteManager extends Manager {
     if (path == 'api/login') return _login(request);
     if (path == 'api/ws') return _ws(request);
 
-    // First-run onboarding. Status is public (the UI decides whether to
-    // show the wizard); the password endpoint works exactly once — only
-    // while no password exists on an unconfigured device — and answers
-    // with a session token so the wizard continues authenticated.
+    // Public status chooses between login and the authenticated wizard.
     if (path == 'api/setup/status') {
       // The name the device goes by right now: what was set, or the model.
       // The wizard's first page seeds its Device name field with it, so
@@ -568,73 +567,40 @@ class RemoteManager extends Manager {
         'importPending': _settings.importFinishing,
       });
     }
-    // The wizard's first page shows the service's grants before any
-    // password exists, so it cannot carry a token yet. These two answer
-    // only in that window (unconfigured device, no password), the same
-    // window in which anyone may set the password anyway; the moment one
-    // exists the page logs in and uses the gated commands like the rest.
-    final passwordless =
-        _setupMode && _settings.get(defs.remotePassword).isEmpty;
-    // Before the first password, setup may change only the bundled UI language.
-    // Once a password exists, the same choice requires its authenticated session.
-    if (path == 'api/setup/language' && request.method == 'POST') {
+    if (path.startsWith('api/setup/') && request.method == 'POST') {
+      final claims = _auth.claimsOf(_bearerToken(request));
       if (!_setupMode ||
-          (!passwordless && !_auth.validate(_bearerToken(request)))) {
-        return _json(403, {'error': 'setup language change not allowed'});
+          !_runningTls ||
+          claims == null ||
+          claims.containsKey('fleet')) {
+        return _json(403, {'error': 'log in over HTTPS to continue setup'});
       }
-      final body = await _body(request);
-      final language = body?['language'];
-      if (language is! String || !defs.uiLanguage.options!.contains(language)) {
-        return _json(400, {'error': 'unsupported language'});
+      if (path == 'api/setup/language') {
+        final body = await _body(request);
+        final language = body?['language'];
+        if (language is! String ||
+            !defs.uiLanguage.options!.contains(language)) {
+          return _json(400, {'error': 'unsupported language'});
+        }
+        await _settings.set(defs.uiLanguage, language);
+        return _json(200, {'language': _settings.get(defs.uiLanguage)});
       }
-      await _settings.set(defs.uiLanguage, language);
-      return _json(200, {'language': _settings.get(defs.uiLanguage)});
-    }
-    if (path == 'api/setup/grants' && request.method == 'GET') {
-      if (!passwordless) return _json(403, {'error': 'setup already done'});
-      final perms = await commands.execute('getSystemPermissions', const {});
-      final service = await commands.execute('getServiceStatus', const {});
-      return _json(200, {
-        'permissions': perms.ok ? perms.data : null,
-        'grants': service.ok ? (service.data as Map)['grants'] : null,
-      });
-    }
-    if (path == 'api/setup/grant' && request.method == 'POST') {
-      if (!passwordless) return _json(403, {'error': 'setup already done'});
-      final body = await _body(request);
-      final which = body?['which'];
-      if (which is! List) return _json(400, {'error': 'which required'});
-      final out = await commands.execute('requestOsPermissions', {
-        'which': which,
-      });
-      return _json(out.ok ? 200 : 400, out.toJson());
-    }
-    if (path == 'api/setup/password' && request.method == 'POST') {
-      if (!_setupMode) return _json(403, {'error': 'setup already done'});
-      // Setting one is public (there is nothing to authenticate with yet);
-      // changing one, from the wizard's Welcome step after a Back, needs
-      // the session that password minted, or anyone on the network could
-      // take an unconfigured tablet's admin over.
-      if (_settings.get(defs.remotePassword).isNotEmpty &&
-          !_auth.validate(_bearerToken(request))) {
-        return _json(403, {'error': 'setup already done'});
+      if (path == 'api/setup/password') {
+        final body = await _body(request);
+        final password = body?['password'];
+        if (password is! String || password.length < 4) {
+          return _json(400, {
+            'error': 'password must be at least 4 characters',
+          });
+        }
+        final deviceName = body?['deviceName'];
+        if (deviceName is String) {
+          await _settings.set(defs.deviceName, deviceName.trim());
+        }
+        await _settings.set(defs.remotePassword, password);
+        log.info(name, 'remote password changed during onboarding');
+        return _json(200, {'token': _auth.issueToken()});
       }
-      final body = await _body(request);
-      final password = body?['password'];
-      if (password is! String || password.length < 4) {
-        return _json(400, {'error': 'password must be at least 4 characters'});
-      }
-      // The first page's other field. It rides the same request because
-      // before a password exists there is no session to PATCH settings
-      // with; the wizard sends it whenever it sends a password.
-      final deviceName = body?['deviceName'];
-      if (deviceName is String) {
-        await _settings.set(defs.deviceName, deviceName.trim());
-      }
-      await _settings.set(defs.remotePassword, password);
-      await _settings.set(defs.remoteEnabled, true);
-      log.info(name, 'remote password set by onboarding');
-      return _json(200, {'token': _auth.issueToken()});
     }
 
     // Deliberately public (issue #75): the point of a health check is a

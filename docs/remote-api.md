@@ -13,6 +13,8 @@ which is how the kiosk switcher below finds them.
 
 ## Enabling
 
+During first-run setup the kiosk also requires HTTPS. Set the admin password on the kiosk or provision it through ADB before opening the remote wizard.
+
 The server starts only when `remote.enabled` is on **and** `remote.password`
 is set. Three ways to get there: the setup wizard's optional admin-password
 field, Settings → Device → Remote Administration on the device (swipe from

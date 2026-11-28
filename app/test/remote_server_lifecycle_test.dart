@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -135,142 +134,21 @@ void main() {
     expect(remote.stoppedReason.value, isNull);
   });
 
-  test(
-    'onboarding language is validated, persisted and limited to setup access',
-    () async {
-      Future<(int, Map<String, dynamic>)> post(
-        String path,
-        Map<String, Object?> data, [
-        String? token,
-      ]) async {
-        final client = HttpClient();
-        final request = await client.postUrl(
-          Uri.parse('http://127.0.0.1:$port/api/$path'),
-        );
-        request.headers.contentType = ContentType.json;
-        if (token != null) {
-          request.headers.set('Authorization', 'Bearer $token');
-        }
-        request.write(jsonEncode(data));
-        final response = await request.close();
-        final body =
-            jsonDecode(await response.transform(utf8.decoder).join())
-                as Map<String, dynamic>;
-        client.close();
-        return (response.statusCode, body);
-      }
-
-      expect((await post('setup/language', {'language': 'es'})).$1, 403);
-      await settings.set(defs.startUrl, '');
-      await settle();
-      expect((await post('setup/language', {'language': 'es'})).$1, 403);
-      final login = await post('login', {'password': 'secret'});
-      final token = login.$2['token'] as String;
-      expect((await post('setup/language', {'language': 'es'}, token)).$1, 200);
-      expect(settings.get(defs.uiLanguage), 'es');
-      expect(
-        (await SharedPreferences.getInstance()).getString('ks.ui.language'),
-        'es',
-      );
-      for (final value in <Object?>['system', 'unknown', null, 4]) {
-        expect(
-          (await post('setup/language', {'language': value}, token)).$1,
-          400,
-        );
-        expect(settings.get(defs.uiLanguage), 'es');
-      }
-      await settings.set(defs.remotePassword, '');
-      await settle();
-      expect(
-        (await post('setup/language', {
-          'language': 'en',
-          'remote.password': 'injected',
-        })).$1,
-        200,
-      );
-      expect(settings.get(defs.remotePassword), isEmpty);
-      expect(settings.get(defs.uiLanguage), 'en');
-      await settings.set(defs.remotePassword, 'secret');
-      await settings.set(defs.startUrl, 'http://ha.local/');
-      await settle();
-      expect((await post('setup/language', {'language': 'es'}, token)).$1, 403);
-      expect(settings.get(defs.uiLanguage), 'en');
-    },
-  );
-
-  test('setting the onboarding password answers, and keeps serving', () async {
-    // Setup mode: no start URL, no password, the server up for the wizard.
+  test('setup never starts a passwordless or plaintext listener', () async {
     await settings.set(defs.remoteEnabled, false);
+    await settings.set(defs.remotePassword, '');
+    await settings.set(defs.startUrl, '');
     await settle();
-    SharedPreferences.setMockInitialValues({'ks.remote.port': port});
-    final bus = EventBus();
-    final log = Logger();
-    final commands = CommandRegistry(log);
-    settings = SettingsManager(bus, commands, log);
-    await settings.init();
-    remote = RemoteManager(bus, commands, log, settings);
-    await remote.init();
+    expect(await listening(), isFalse);
+
+    await settings.set(defs.remoteEnabled, true);
     await settle();
-    expect(await listening(), isTrue);
+    expect(await listening(), isFalse);
+    expect(remote.stoppedReason.value, contains('admin password'));
 
-    // The first page shows the service's grants before any password
-    // exists: the two setup-only endpoints answer, without a token.
-    Future<int> get(String path, {String? bearer}) async {
-      final c = HttpClient();
-      final r = await c.getUrl(Uri.parse('http://127.0.0.1:$port/$path'));
-      if (bearer != null) r.headers.set('Authorization', 'Bearer $bearer');
-      final out = await r.close();
-      await out.drain<void>();
-      c.close();
-      return out.statusCode;
-    }
-
-    expect(await get('api/setup/grants'), 200);
-
-    // The wizard's first step, over the wire. Setting the password used to
-    // restart the server under this very request, so the reply was lost
-    // and the next press was refused as "setup already done".
-    final client = HttpClient();
-    final req = await client.postUrl(
-      Uri.parse('http://127.0.0.1:$port/api/setup/password'),
-    );
-    req.headers.contentType = ContentType.json;
-    // The page's Device name rides the same request: before the password
-    // lands there is no session to PATCH settings with.
-    req.write('{"password":"letmein","deviceName":" Kitchen Tablet "}');
-    final res = await req.close();
-    final body = await res.transform(utf8.decoder).join();
-    client.close();
-    expect(res.statusCode, 200);
-    expect(body, contains('token'));
-    expect(settings.get(defs.remotePassword), 'letmein');
-    expect(settings.get(defs.deviceName), 'Kitchen Tablet');
+    await settings.set(defs.remotePassword, 'local setup password');
     await settle();
-    expect(await listening(), isTrue);
-
-    // Changing it from the wizard's Welcome step after a Back: refused
-    // without the session, done with it.
-    final token = (jsonDecode(body) as Map)['token'] as String;
-    Future<int> change(String? bearer) async {
-      final c = HttpClient();
-      final r = await c.postUrl(
-        Uri.parse('http://127.0.0.1:$port/api/setup/password'),
-      );
-      r.headers.contentType = ContentType.json;
-      if (bearer != null) r.headers.set('Authorization', 'Bearer $bearer');
-      r.write('{"password":"changed1"}');
-      final out = await r.close();
-      await out.drain<void>();
-      c.close();
-      return out.statusCode;
-    }
-
-    expect(await change(null), 403);
-    expect(settings.get(defs.remotePassword), 'letmein');
-    // With a password in place the window is closed: the page logs in and
-    // uses the gated commands like everything else.
-    expect(await get('api/setup/grants'), 403);
-    expect(await change(token), 200);
-    expect(settings.get(defs.remotePassword), 'changed1');
+    expect(await listening(), isFalse);
+    expect(remote.stoppedReason.value, contains('Enable HTTPS'));
   });
 }

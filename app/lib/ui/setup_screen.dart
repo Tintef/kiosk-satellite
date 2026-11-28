@@ -421,6 +421,7 @@ class _SetupScreenState extends State<SetupScreen> {
             _fail(strings.setupPasswordShort, strings.setupPasswordMinimum);
             return;
           }
+          await c.settings.set(defs.remoteTls, true);
           await c.settings.set(defs.remotePassword, password);
           await c.settings.set(defs.remoteEnabled, true);
         } else {
@@ -893,7 +894,7 @@ class _SetupScreenState extends State<SetupScreen> {
               ),
               title: Text(
                 l10n(context).setupRemoteAddress(
-                  'http://${_deviceIp ?? '<device-ip>'}:2324',
+                  'https://${_deviceIp ?? '<device-ip>'}:2324',
                 ),
                 // The tile-title style recolored and a step smaller: the
                 // ochre already carries the emphasis, so full title size

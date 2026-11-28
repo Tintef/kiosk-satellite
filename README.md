@@ -112,7 +112,7 @@ You need **Android 7.0 or newer**, a reachable Home Assistant instance and a lon
 2. Open it to install. Allow installation from this source if Android asks.
 3. Launch Kiosk Satellite and follow the setup wizard to connect Home Assistant and choose your dashboard.
 
-You can also enable Remote Administration in the first setup step and finish setup from your computer at `http://<device-ip>:2324`.
+To finish setup from your computer, enable Remote Administration and set its password on the kiosk first. Then sign in at `https://<device-ip>:2324` using the kiosk certificate.
 
 For voice control, leave Voice Satellite on in the setup wizard, then add the kiosk in Home Assistant under **Settings > Devices & services**, where it shows up as discovered. See [Voice Satellite](https://kiosksatellite.com/docs/voice-satellite/).
 
