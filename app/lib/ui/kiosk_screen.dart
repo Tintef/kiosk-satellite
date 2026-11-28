@@ -29,6 +29,7 @@ import '../managers/browser/color_scheme_script.dart';
 import '../managers/browser/disable_suspend_script.dart';
 import '../managers/browser/dashboard_camera_script.dart';
 import '../managers/browser/ha_session_script.dart';
+import '../managers/browser/web_media_origins.dart';
 import '../managers/browser/vs_suppress_script.dart';
 import '../managers/browser/haptics_script.dart';
 import '../managers/device/haptics.dart';
@@ -2823,9 +2824,18 @@ Future<PermissionResponse> _webPermissionResponse(
   AppContainer c,
   PermissionRequest request,
 ) async {
+  final allowedOrigin = allowsWebMediaOrigin(
+    requestOrigin: request.origin.toString(),
+    homeAssistantUrl: c.settings.get(defs.haUrl),
+    extraOrigins: c.settings.get(defs.webMediaOrigins),
+    proxyTargetOrigin: c.proxy.targetOrigin,
+    proxyOrigin: c.proxy.loopbackOrigin,
+  );
   final granted = <PermissionResourceType>[];
-  for (final resource in request.resources) {
-    if (await _webResourceAllowed(c, resource)) granted.add(resource);
+  if (allowedOrigin) {
+    for (final resource in request.resources) {
+      if (await _webResourceAllowed(c, resource)) granted.add(resource);
+    }
   }
   return PermissionResponse(
     resources: granted,

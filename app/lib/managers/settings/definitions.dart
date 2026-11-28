@@ -928,22 +928,38 @@ const browserUrlFilterNotice = SettingDef<bool>(
 const webMicrophone = SettingDef<bool>(
   key: 'web.microphone',
   type: SettingType.boolean,
-  defaultValue: true,
-  title: 'Enable microphone access',
+  defaultValue: false,
+  title: 'Enable web microphone access',
   description:
-      'Let web pages use the microphone (required for Voice Satellite).',
-  category: 'Web Content',
-  hidden: true,
+      'Let Home Assistant and approved websites use the microphone. Restart the kiosk to end active access.',
+  category: 'Browser',
+  section: 'Web media permissions',
+  perDevice: true,
 );
 
 const webCamera = SettingDef<bool>(
   key: 'web.camera',
   type: SettingType.boolean,
-  defaultValue: true,
-  title: 'Enable webcam access',
-  description: 'Let web pages use the camera.',
-  category: 'Web Content',
-  hidden: true,
+  defaultValue: false,
+  title: 'Enable web camera access',
+  description:
+      'Let Home Assistant and approved websites use the camera. Restart the kiosk to end active access.',
+  category: 'Browser',
+  section: 'Web media permissions',
+  perDevice: true,
+);
+
+const webMediaOrigins = SettingDef<String>(
+  key: 'web.media_origins',
+  type: SettingType.string,
+  defaultValue: '',
+  title: 'Additional websites',
+  description:
+      'Enter comma-separated origins including the scheme and port. Home Assistant is already included.',
+  placeholder: 'https://meet.example.com',
+  category: 'Browser',
+  section: 'Web media permissions',
+  perDevice: true,
 );
 
 /// Whether a page may read the device position through the HTML5
@@ -15671,6 +15687,7 @@ const List<SettingDef<Object>> allSettings = [
   browserUrlFilterNotice,
   webMicrophone,
   webCamera,
+  webMediaOrigins,
   webGeolocation,
   webAutoplay,
   webPopups,
