@@ -66,6 +66,11 @@ class _GroundControlStatusRowState extends State<GroundControlStatusRow> {
         scheme.onSurfaceVariant,
         m.baseUrl ?? '',
       ),
+      'https-required' => (
+        voiceText(context, 'HTTPS required'),
+        scheme.tertiary,
+        voiceText(context, 'Enter a trusted HTTPS address for Ground Control.'),
+      ),
       'unreachable' => (
         voiceText(context, 'Not reachable'),
         scheme.tertiary,

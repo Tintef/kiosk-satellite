@@ -12,16 +12,14 @@ import '../gestures/gesture_mappings.dart';
 import '../settings/definitions.dart' as defs;
 import '../settings/settings_manager.dart';
 import 'client_key.dart';
+import 'ground_control_socket.dart';
 import 'mine.dart';
 
 /// Kiosk Satellite Ground Control: finds the service, keeps this kiosk's
 /// control connection to it and tells the rest of the app where it is.
 ///
-/// The service is a Home Assistant app or a Docker container that runs
-/// what is too heavy for a kiosk on a capable machine. Its first feature is
-/// Voice Match: who is talking, and when someone else starts. It advertises
-/// `_ks-groundctl._tcp` over mDNS, unless the Address setting names it.
-/// The kiosk signs in with its Home Assistant token.
+/// The kiosk signs in to its configured HTTPS service with its Home
+/// Assistant token over a verified connection.
 ///
 /// The control connection (`/api/kiosk`) opens with a challenge from the
 /// service, which this kiosk signs with Kiosk Satellite's client key
@@ -40,7 +38,9 @@ class GroundControlManager extends Manager {
     super.log,
     this._settings, {
     Future<ClientKey?> Function()? clientKey,
-  }) : _loadKey = clientKey ?? _bridgeKey;
+    WebSocketChannel Function(Uri)? connect,
+  }) : _loadKey = clientKey ?? _bridgeKey,
+       _dial = connect ?? connectGroundControlSocket;
 
   final SettingsManager _settings;
   final Future<ClientKey?> Function() _loadKey;
@@ -67,7 +67,6 @@ class GroundControlManager extends Manager {
   String get name => 'ground_control';
 
   static const _methods = MethodChannel('kiosk_satellite/ground_control');
-  static const _found = EventChannel('kiosk_satellite/ground_control_stream');
 
   /// off, searching, connecting, connected, unreachable, refused,
   /// pending (waiting for approval), declined or unsigned (a build
@@ -184,9 +183,7 @@ class GroundControlManager extends Manager {
   }
 
   final _subs = <StreamSubscription<Object?>>[];
-  StreamSubscription<Object?>? _discovery;
-  final _discovered = <String, String>{};
-  bool _discovering = false;
+  final WebSocketChannel Function(Uri) _dial;
   WebSocketChannel? _socket;
   StreamSubscription<Object?>? _socketSub;
   Timer? _retry;
@@ -519,98 +516,48 @@ class GroundControlManager extends Manager {
     _retry?.cancel();
     _attempt = 0;
     await _closeSocket();
+    if (gen != _generation) return;
+    baseUrl = _enabled
+        ? _secureAddress(_settings.get(defs.groundControlAddress))
+        : null;
+    ticket = null;
     if (!_enabled) {
-      await _stopDiscovery();
       _setStatus('off', null);
-      return;
-    }
-    final typed = _settings.get(defs.groundControlAddress).trim();
-    if (typed.isNotEmpty) {
-      await _stopDiscovery();
-      baseUrl = _normalize(typed);
-      _connect(gen);
-      return;
-    }
-    baseUrl = null;
-    _setStatus('searching', null);
-    await _startDiscovery();
-    if (_discovered.isNotEmpty) {
-      baseUrl = _discovered.values.first;
+    } else if (baseUrl == null) {
+      _setStatus('https-required', null);
+    } else {
       _connect(gen);
     }
   }
 
-  /// `host`, `host:port` or a URL, as an http(s) base URL. Port 10900 when
-  /// none is given.
-  static String _normalize(String typed) {
-    var t = typed.trim();
-    if (!t.contains('://')) t = 'http://$t';
-    final uri = Uri.parse(t);
-    final port = uri.hasPort ? uri.port : 10900;
-    return '${uri.scheme}://${uri.host}:$port';
-  }
-
-  Future<void> _startDiscovery() async {
-    _discovery ??= _found.receiveBroadcastStream().listen((raw) {
-      if (raw is! Map) return;
-      final e = raw.cast<String, Object?>();
-      final name = '${e['name'] ?? ''}';
-      if (e['event'] == 'found') {
-        final host = '${e['host'] ?? ''}';
-        final port = e['port'];
-        if (host.isEmpty || port is! int) return;
-        final url = host.contains(':')
-            ? 'http://[$host]:$port'
-            : 'http://$host:$port';
-        _discovered[name] = url;
-        log.info(this.name, 'found Ground Control at $url');
-        if (_enabled &&
-            baseUrl == null &&
-            _settings.get(defs.groundControlAddress).trim().isEmpty) {
-          baseUrl = url;
-          _connect(_generation);
-        }
-      } else if (e['event'] == 'lost') {
-        _discovered.remove(name);
-      }
-    }, onError: (Object _) {});
-    if (_discovering) return;
-    _discovering = true;
-    try {
-      await _methods.invokeMethod<void>('start');
-    } on PlatformException catch (err) {
-      log.warn(name, 'discovery did not start: ${err.message}');
-    } on MissingPluginException {
-      // Tests and platforms without the bridge.
+  static String? _secureAddress(String address) {
+    final trimmed = address.trim();
+    if (trimmed.isEmpty) return null;
+    final uri = Uri.tryParse(
+      trimmed.contains('://') ? trimmed : 'https://$trimmed',
+    );
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        (uri.path.isNotEmpty && uri.path != '/')) {
+      return null;
     }
-  }
-
-  Future<void> _stopDiscovery() async {
-    if (!_discovering) return;
-    _discovering = false;
-    _discovered.clear();
-    try {
-      await _methods.invokeMethod<void>('stop');
-    } on PlatformException {
-      // Stopped anyway.
-    } on MissingPluginException {
-      // Tests.
-    }
+    return uri.origin;
   }
 
   void _connect(int gen) {
     final base = baseUrl;
     if (base == null || gen != _generation) return;
     _setStatus('connecting', null);
-    final uri = Uri.parse(base).replace(
-      scheme: base.startsWith('https') ? 'wss' : 'ws',
-      path: '/api/kiosk',
-    );
+    final uri = Uri.parse(base).replace(scheme: 'wss', path: '/api/kiosk');
     unawaited(() async {
       final hello = await _hello();
       if (gen != _generation) return;
       try {
-        final socket = WebSocketChannel.connect(uri);
+        final socket = _dial(uri);
         await socket.ready.timeout(const Duration(seconds: 8));
         if (gen != _generation) {
           await socket.sink.close();
@@ -821,19 +768,12 @@ class GroundControlManager extends Manager {
       return;
     }
     _setStatus('unreachable', null);
-    if (_settings.get(defs.groundControlAddress).trim().isEmpty &&
-        _discovered.isEmpty) {
-      baseUrl = null;
-      _setStatus('searching', null);
-    }
     // Back off: 2, 4, 8 ... up to 60 seconds.
     final wait = Duration(seconds: (2 << _attempt.clamp(0, 5)).clamp(2, 60));
     _attempt++;
     _retry?.cancel();
     _retry = Timer(wait, () {
       if (gen != _generation || !_enabled) return;
-      if (baseUrl == null && _discovered.isNotEmpty)
-        baseUrl = _discovered.values.first;
       _connect(gen);
     });
   }
@@ -872,8 +812,6 @@ class GroundControlManager extends Manager {
     for (final s in _subs) {
       await s.cancel();
     }
-    await _discovery?.cancel();
     await _closeSocket();
-    await _stopDiscovery();
   }
 }
