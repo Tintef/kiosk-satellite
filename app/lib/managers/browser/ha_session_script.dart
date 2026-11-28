@@ -1,5 +1,25 @@
 import 'dart:convert';
 
+String? credentialWebOrigin(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null ||
+      !(uri.isScheme('http') || uri.isScheme('https')) ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty) {
+    return null;
+  }
+  return uri.origin;
+}
+
+/// Check the document itself. The URL a WebView was created with can redirect.
+String forCredentialOrigins(Set<String> origins, String script) {
+  if (origins.isEmpty) return '';
+  final condition = origins
+      .map((origin) => 'location.origin === ${jsonEncode(origin)}')
+      .join(' || ');
+  return '(function () { if ($condition) { $script } })();';
+}
+
 /// Handing an external WebView the dashboard's Home Assistant session
 /// (discussion #225).
 ///
@@ -106,8 +126,8 @@ const haAutoLoginClearScript =
 
 String? buildHaSessionScript({required String? tokens, required String url}) {
   if (tokens == null || tokens.trim().isEmpty) return null;
-  final target = Uri.tryParse(url);
-  if (target == null || !target.hasScheme || target.host.isEmpty) return null;
+  final origin = credentialWebOrigin(url);
+  if (origin == null) return null;
   final Object? decoded;
   try {
     decoded = jsonDecode(tokens);
@@ -116,10 +136,13 @@ String? buildHaSessionScript({required String? tokens, required String url}) {
   }
   if (decoded is! Map<String, dynamic>) return null;
   if (decoded['access_token'] is! String) return null;
-  final session = jsonEncode({...decoded, 'hassUrl': target.origin});
-  return 'try {'
-      'if (!localStorage.getItem("hassTokens")) {'
-      'localStorage.setItem("hassTokens", ${jsonEncode(session)});'
-      '}'
-      '} catch (e) {}';
+  final session = jsonEncode({...decoded, 'hassUrl': origin});
+  return forCredentialOrigins(
+    {origin},
+    'try {'
+    'if (!localStorage.getItem("hassTokens")) {'
+    'localStorage.setItem("hassTokens", ${jsonEncode(session)});'
+    '}'
+    '} catch (e) {}',
+  );
 }

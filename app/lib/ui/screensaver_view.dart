@@ -3932,9 +3932,9 @@ setInterval(function () {
   /// here is that same Home Assistant. Null for anywhere else: a stranger's
   /// site never sees these credentials.
   String? _haSessionScript(String url) {
-    final target = Uri.tryParse(url);
+    final origin = credentialWebOrigin(url);
     final browser = widget.container.browser;
-    if (target == null || !browser.isHomeAssistantOrigin(target)) return null;
+    if (!browser.homeAssistantCredentialOrigins.contains(origin)) return null;
     return buildHaSessionScript(tokens: browser.haSession, url: url);
   }
 
@@ -4018,6 +4018,7 @@ setInterval(function () {
           // dismisses the screensaver.
           if (_haSessionScript(website) case final seed?)
             UserScript(
+              allowedOriginRules: {credentialWebOrigin(website)!},
               source: seed,
               injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
             ),
