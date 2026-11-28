@@ -88,9 +88,8 @@ With the switcher in place, one kiosk can lead the others: it pushes the setting
   expire after 7 days, so a session survives the app/kiosk restarting.
 - Automations that cannot redo the login dance pass `ttl_days` to get a
   long-lived token (clamped to 10 years): `POST /api/login
-  {password, ttl_days: 3650}`. Tokens are stateless, so changing the admin
-  password does not revoke ones already issued — treat a long-lived token
-  like a password.
+  {password, ttl_days: 3650}`. Changing the admin password revokes browser and automation tokens. Obtain
+  a new token and update any automations after the change.
 - WS: `?token=` query parameter.
 - Failed logins are rate-limited (exponential backoff per client IP).
 - `GET /api/health` is the one unauthenticated endpoint: it exists for

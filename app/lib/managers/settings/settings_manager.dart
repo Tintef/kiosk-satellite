@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show Random;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -23,6 +24,8 @@ class SettingsManager extends Manager {
 
   @override
   String get name => 'settings';
+
+  static const remoteAdminGeneration = 'remote_admin_generation';
 
   late SharedPreferences _prefs;
   late final tls = TlsIdentity(this);
@@ -831,6 +834,13 @@ class SettingsManager extends Manager {
     final normalizer = def.normalizer;
     if (normalizer != null) value = normalizer(value as Object) as T;
     final previous = get(def);
+    if (def.key == remotePassword.key && previous != value) {
+      final random = Random.secure();
+      final generation = base64Url.encode(
+        List<int>.generate(16, (_) => random.nextInt(256)),
+      );
+      await setInternal(remoteAdminGeneration, generation);
+    }
     if (value == true &&
         (def.key == remoteTls.key ||
             def.key == cameraRtspTls.key ||
